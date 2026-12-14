@@ -1,4 +1,4 @@
-# comparar-sites
+# compare-sites
 
 Compara dois endereços do mesmo site, arquivo por arquivo: a prévia (o link que aparece no PR) e o site atual. Mostra o que é igual, o que difere e o que falta em cada lado. É o passo 1 do roteiro de teste de cada site.
 
@@ -6,16 +6,10 @@ Precisa só do Node 20 ou mais novo. Não instala nada.
 
 ## Como usar
 
-Um comando, sem baixar o repositório (troque os dois endereços; primeiro a prévia, depois o site atual):
+No branch do piloto, com o repositório baixado (prévia primeiro):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Achilles-Media/.github/main/scripts/comparar-sites.mjs | node --input-type=module - https://PREVIA.workers.dev https://SITE-ATUAL.com.br
-```
-
-Ou, com o repositório baixado:
-
-```sh
-node scripts/comparar-sites.mjs https://PREVIA.workers.dev https://SITE-ATUAL.com.br
+node scripts/compare-sites.mjs https://PREVIA.workers.dev https://SITE-ATUAL.com.br
 ```
 
 A última linha diz o resultado: `TUDO IGUAL`, `HÁ DIFERENÇA` ou `CONFERÊNCIA INCOMPLETA`. Cole a saída no PR do site.
@@ -24,7 +18,7 @@ Os endereços podem ser `https://` ou `http://`. Se a prévia pedir usuário e s
 
 ## O que ela faz
 
-1. Descobre os arquivos: começa na página inicial dos dois lados e segue os links internos (páginas, imagens, estilos, scripts, fontes citadas no CSS). Confere também `robots.txt`, `sitemap.xml` e `favicon.ico`, que ninguém cita mas navegador e buscador pedem. Com `--lista`, soma a lista de arquivos publicados gerada pelo CI, que pega também o que não tem link. O endereço com `?` conta inteiro: `/lista?p=1` e `/lista?p=2` são conferidos em separado.
+1. Descobre os arquivos: começa na página inicial dos dois lados e segue os links internos (páginas, imagens, estilos, scripts, fontes citadas no CSS). Confere também `robots.txt`, `sitemap.xml` e `favicon.ico`, que ninguém cita mas navegador e buscador pedem. Com `--list`, soma a lista de arquivos publicados gerada pelo CI, que pega também o que não tem link. O endereço com `?` conta inteiro: `/lista?p=1` e `/lista?p=2` são conferidos em separado.
 2. Busca cada arquivo nos dois endereços, seguindo redirecionamento dentro do próprio site.
 3. Compara a resposta (o código HTTP) e o conteúdo (SHA-256).
 
@@ -39,21 +33,21 @@ Os endereços podem ser `https://` ou `http://`. Se a prévia pedir usuário e s
 
 A conferência também fica incompleta, com aviso, quando: a página inicial não existe em nenhum dos dois endereços; nenhum arquivo da lista existe em nenhum dos dois; uma página ou estilo passa de 2 MB (o conteúdo é comparado, mas os links de dentro não são seguidos); ou o teto de arquivos é atingido. Nesses casos não dá para dizer "tudo igual".
 
-Redirecionamento diferente com o mesmo conteúdo no fim (a Cloudflare manda `/sobre.html` para `/sobre`, o Netlify responde direto) e tipo de conteúdo diferente aparecem como observação. Com `--estrito`, contam como diferença. O mesmo vale para a página de erro (o que cada lado mostra para um endereço que não existe): se o conteúdo for diferente, sai um aviso; com `--estrito`, conta como diferença.
+Redirecionamento diferente com o mesmo conteúdo no fim (a Cloudflare manda `/sobre.html` para `/sobre`, o Netlify responde direto) e tipo de conteúdo diferente aparecem como observação. Com `--strict`, contam como diferença. O mesmo vale para a página de erro (o que cada lado mostra para um endereço que não existe): se o conteúdo for diferente, sai um aviso; com `--strict`, conta como diferença.
 
 ## Opções
 
 | Opção | Para quê |
 | --- | --- |
-| `--lista <arquivo>` | lista de arquivos publicados gerada pelo CI. Aceita um arquivo ou um endereço `http(s)://` (até 10 MB). Formato na seção abaixo |
-| `--sem-rastreio` | confere só a lista e a página inicial |
+| `--list <arquivo>` | lista de arquivos publicados gerada pelo CI. Aceita um arquivo ou um endereço `http(s)://` (até 10 MB). Formato na seção abaixo |
+| `--no-crawl` | confere só a lista e a página inicial |
 | `--json` | imprime o resultado em JSON no lugar do texto |
-| `--salvar-json <arquivo>` | além do texto, grava o JSON nesse arquivo |
-| `--estrito` | redirecionamento, tipo de conteúdo ou página de erro diferente também conta |
-| `--concorrencia <n>` | requisições simultâneas em cada site (padrão 4) |
-| `--tempo-limite <seg>` | tempo máximo por requisição, em segundos; aceita fração, como `0.5` (padrão 60) |
-| `--max-arquivos <n>` | teto de arquivos conferidos (padrão 5000) |
-| `--ajuda`, `-h` | mostra a ajuda |
+| `--save-json <arquivo>` | além do texto, grava o JSON nesse arquivo |
+| `--strict` | redirecionamento, tipo de conteúdo ou página de erro diferente também conta |
+| `--concurrency <n>` | requisições simultâneas em cada site (padrão 4) |
+| `--timeout <seg>` | tempo máximo por requisição, em segundos; aceita fração, como `0.5` (padrão 60) |
+| `--max-files <n>` | teto de arquivos conferidos (padrão 5000) |
+| `--help`, `-h` | mostra a ajuda |
 
 Código de saída: `0` tudo igual; `1` há diferença ou arquivo faltando; `2` erro de uso ou conferência incompleta. Havendo diferença e também algo sem conferir, sai `1`.
 
@@ -65,7 +59,7 @@ Código de saída: `0` tudo igual; `1` há diferença ou arquivo faltando; `2` e
 
 ## Limites
 
-- Sem a lista, só acha o que tem link no HTML ou no CSS. Arquivo carregado por JavaScript, ou sem link nenhum, só entra pela `--lista`.
+- Sem a lista, só acha o que tem link no HTML ou no CSS. Arquivo carregado por JavaScript, ou sem link nenhum, só entra pela `--list`.
 - A lista descreve a prévia. Arquivo que só o site atual tem é achado pelo rastreio do site atual, e só se alguma página dele tiver link para o arquivo.
 - Compara o que o servidor entrega, byte a byte. Se um dos lados alterar o HTML na entrega (por exemplo, a proteção de e-mail da Cloudflare num domínio com proxy), a página aparece como diferente; a primeira linha diferente mostra o motivo.
 - Site que responde 200 para endereço inexistente: arquivo faltando aparece como "diferente", com uma observação dizendo que provavelmente falta. A ferramenta avisa quando o site é assim.
@@ -78,7 +72,7 @@ Código de saída: `0` tudo igual; `1` há diferença ou arquivo faltando; `2` e
 ## Testes
 
 ```sh
-node --test scripts/comparar-sites.test.mjs
+node --test scripts/compare-sites.test.mjs
 ```
 
 Sobem dois servidores HTTP locais e conferem: dois endereços iguais dão tudo igual e saída 0; um arquivo alterado é apontado e a saída é 1; um arquivo faltando é apontado no lado certo. Cobrem também cada opção da linha de comando e os casos de conferência incompleta.

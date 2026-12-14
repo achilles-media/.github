@@ -1,1 +1,4 @@
 node_modules/
+.wrangler/
+/sites.json
+/simulation.txt

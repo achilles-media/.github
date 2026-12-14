@@ -1,10 +1,10 @@
 {
 	"name": "achilles-media-github",
 	"private": true,
-	"description": "Só para o lint. A ferramenta scripts/comparar-sites.mjs não tem dependência nenhuma.",
+	"description": "Lint and test the site comparison tool",
 	"scripts": {
 		"lint": "biome ci",
-		"test": "node --test scripts/comparar-sites.test.mjs"
+		"test": "node --test scripts/compare-sites.test.mjs"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.11"
