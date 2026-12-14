@@ -1,0 +1,50 @@
+# Testes e lint da ferramenta de comparação (scripts/comparar-sites.mjs).
+# Não usa segredo nenhum e não publica nada.
+name: Testes do comparar-sites
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-comparar-sites-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    name: Testes (Node ${{ matrix.node }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Sintaxe
+        run: node --check scripts/comparar-sites.mjs
+      - name: Testes com dois servidores HTTP locais
+        run: node --test scripts/comparar-sites.test.mjs
+
+  lint:
+    name: Lint e formatação (Biome)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Biome
+        run: npx --yes @biomejs/biome@2.6.11 ci scripts/comparar-sites.mjs scripts/comparar-sites.test.mjs
