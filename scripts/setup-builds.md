@@ -1,66 +1,68 @@
-# ligar-builds: prévia por branch do Workers Builds, por script
+# setup-builds: prévia por branch do Workers Builds, por script
 
-`scripts/ligar-builds.mjs` cria, pela API da Cloudflare, o gatilho de **prévia** de cada Worker da lista: qualquer branch que não seja a `main` roda `npx wrangler versions upload`, que sobe uma versão sem pôr em produção e devolve o link de prévia.
+`scripts/setup-builds.mjs` cria, pela API da Cloudflare, o gatilho de **prévia** de cada Worker da lista: qualquer branch que não seja a `main` roda `npx wrangler versions upload`, que sobe uma versão sem pôr em produção e devolve o link de prévia.
 
 O que o script **não** faz nesta versão:
 
-- **Não cria o gatilho de produção (`main`, `npx wrangler deploy`).** Está bloqueado até liberação do dono. `--gatilho producao` e `--gatilho todos` são recusados. Se um Worker já tiver esse gatilho igual ao esperado, o script só o reconhece; não cria nem altera.
+- **Não cria o gatilho de produção (`main`, `npx wrangler deploy`).** Está bloqueado até liberação do dono. `--trigger production` e `--trigger all` são recusados. Se um Worker já tiver esse gatilho igual ao esperado, o script só o reconhece; não cria nem altera.
 - Não altera nem apaga gatilho que já existe.
 - Não toca em `veredascafe` nem em `cafeluziania` (fixo no código).
 
 Precisa só de Node 24. Não tem dependência.
 
+Durante o piloto, `production_branch` deve ser `main`. A simulação inclui nomes de Worker pendentes de confirmação. A aplicação recusa o lote inteiro antes de acessar a API se algum nome estiver pendente. Para testar apenas um Worker confirmado, use `--site`.
+
 ## A lista de sites
 
 | Arquivo              | O que é                                                     | Onde fica                                                                                         |
 | -------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `sites.exemplo.json` | modelo com 3 sites fictícios; é o que os testes e o CI usam | no repositório                                                                                    |
+| `sites.example.json` | modelo com 3 sites fictícios; é o que os testes e o CI usam | no repositório                                                                                    |
 | `sites.json`         | a lista real dos Workers                                    | **só no disco**, na raiz do seu checkout; está no `.gitignore` e o CI falha se ele for adicionado |
 
 Sem `--sites-json`, o script lê `sites.json` na raiz do checkout. Para usar outro caminho: `--sites-json /caminho/sites.json`.
 
-Campos de cada site: `repo`, `repo_id` (id numérico do repositório no GitHub), `worker`, `worker_confirmado`, `tipo` (A a D), `lote`, `pasta_raiz`, `comando_build`, `comando_producao`, `comando_previa`. Copie do `sites.exemplo.json`.
+Campos de cada site: `repo`, `repo_id` (id numérico do repositório no GitHub), `worker`, `worker_confirmed`, `type` (A a D), `batch`, `root_directory`, `build_command`, `production_command`, `preview_command`. Copie do `sites.example.json`.
 
 O que é recusado antes de qualquer chamada à API:
 
-- comando fora da lista fechada `COMANDOS_ACEITOS` (no começo do script). Comando novo entra ali, por PR;
-- `pasta_raiz` que não seja `/` ou um caminho relativo simples, sem `..`;
-- `repo_id` não numérico, repositório, Worker ou `repo_id` repetido, `tipo` ou `lote` inválido, e os dois Workers que nunca são tocados.
+- comando fora da lista fechada `ALLOWED_COMMANDS` (no começo do script). Comando novo entra ali, por PR;
+- `root_directory` que não seja `/` ou um caminho relativo simples, sem `..`;
+- `repo_id` não numérico, repositório, Worker ou `repo_id` repetido, `type` ou `batch` inválido, e os dois Workers que nunca são tocados.
 
 ## Passo local: conferir a lista real
 
 A lista real não passa pelo CI. Antes de usar (e a cada mudança nela), rode na sua máquina, sem token:
 
 ```sh
-node scripts/ligar-builds.mjs --sites-json sites.json | tee simulacao.txt
+node scripts/setup-builds.mjs --sites-json sites.json | tee simulation.txt
 echo "saída: ${PIPESTATUS[0]}"
-tail -n 1 simulacao.txt
+tail -n 1 simulation.txt
 ```
 
 Esperado: saída `0` e a última linha `Resumo: N Workers, N gatilhos no plano. Nenhuma chamada à API.`, com N igual ao número de sites da lista (hoje, 52). Esse passo valida o arquivo inteiro (formato, comandos, pastas, repetidos) e não fala com a Cloudflare.
 
 ## Uso
 
-Sem `--aplicar` é sempre simulação: só lê e mostra o que faria.
+Sem `--apply` é sempre simulação: só lê e mostra o que faria.
 
 ```sh
 # 1. Plano, sem token: não chama a API.
-node scripts/ligar-builds.mjs
+node scripts/setup-builds.mjs
 
 # 2. Simulação com a conta: lê os gatilhos que existem e mostra o que falta. Não escreve.
 export CLOUDFLARE_ACCOUNT_ID=...   # 32 caracteres hexadecimais
 read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
-node scripts/ligar-builds.mjs --site aamiagro
+node scripts/setup-builds.mjs --site aamiagro
 
 # 3. Aplicar em 1 site.
-node scripts/ligar-builds.mjs --aplicar --site aamiagro
+node scripts/setup-builds.mjs --apply --site aamiagro
 
 # 4. Depois, um lote por vez.
-node scripts/ligar-builds.mjs --lote 1            # simulação do lote
-node scripts/ligar-builds.mjs --aplicar --lote 1
+node scripts/setup-builds.mjs --batch 1            # simulação do lote
+node scripts/setup-builds.mjs --apply --batch 1
 ```
 
-Opções: `--site a,b`, `--lote N`, `--aplicar` (exige `--site` ou `--lote`), `--gatilho previa` (opcional; é o único tipo), `--pular-conferencia`, `--sites-json ARQ`, `--ajuda`.
+Opções: `--site a,b`, `--batch N`, `--apply` (exige `--site` ou `--batch`), `--trigger preview` (opcional; é o único tipo), `--skip-verification`, `--sites-json ARQ`, `--help`.
 
 Variáveis de ambiente:
 
@@ -98,7 +100,7 @@ Em HTTP 429 e 5xx o script espera e tenta de novo, até 3 vezes (1 s, 2 s e 4 s,
 
 ```sh
 npx --yes @biomejs/biome@2.6.11 ci --error-on-warnings .
-node --test scripts/ligar-builds.test.mjs
+node --test scripts/setup-builds.test.mjs
 ```
 
-Os testes usam uma API simulada e listas fictícias; nenhum fala com a rede. O CI (`.github/workflows/testes-ligar-builds.yml`) roda formatação e lint (Biome), os testes, a simulação com `sites.exemplo.json` e o gitleaks em todo o histórico.
+Os testes usam uma API simulada e listas fictícias; nenhum fala com a rede. O CI (`.github/workflows/test-setup-builds.yml`) roda formatação e lint (Biome), os testes, a simulação com `sites.example.json` e o gitleaks em todo o histórico.

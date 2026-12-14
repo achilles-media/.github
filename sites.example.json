@@ -1,0 +1,48 @@
+{
+  "description": "Example inventory. Keep real site IDs in the ignored sites.json file.",
+  "provider": {
+    "type": "github",
+    "account_id": "100000001",
+    "account_name": "organizacao-exemplo"
+  },
+  "production_branch": "main",
+  "reference_worker": "worker-de-referencia",
+  "sites": [
+    {
+      "repo": "padaria-exemplo",
+      "repo_id": "900000001",
+      "worker": "padaria-exemplo",
+      "worker_confirmed": true,
+      "type": "A",
+      "batch": 1,
+      "root_directory": "/",
+      "build_command": "",
+      "production_command": "npx wrangler deploy",
+      "preview_command": "npx wrangler versions upload"
+    },
+    {
+      "repo": "clinica-exemplo",
+      "repo_id": "900000002",
+      "worker": "clinica-exemplo-site",
+      "worker_confirmed": true,
+      "type": "C",
+      "batch": 1,
+      "root_directory": "/",
+      "build_command": "npx opennextjs-cloudflare build",
+      "production_command": "npx wrangler deploy",
+      "preview_command": "npx wrangler versions upload"
+    },
+    {
+      "repo": "oficina-exemplo",
+      "repo_id": "900000003",
+      "worker": "oficina-exemplo",
+      "worker_confirmed": false,
+      "type": "B",
+      "batch": 2,
+      "root_directory": "/",
+      "build_command": "",
+      "production_command": "npx wrangler deploy",
+      "preview_command": "npx wrangler versions upload"
+    }
+  ]
+}
