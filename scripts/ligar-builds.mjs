@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-// Liga o Workers Builds (publicação automática com prévia por branch) nos
-// Workers listados em sites.json, pela API da Cloudflare.
+// Liga a prévia por branch do Workers Builds nos Workers listados em
+// sites.json, pela API da Cloudflare. Uso: scripts/ligar-builds.md.
 //
 // Padrão: SIMULAÇÃO. Só lê e mostra o que faria. Escrita só com --aplicar.
+// Cria SÓ o gatilho de prévia (as outras branches, npx wrangler versions upload).
+// O gatilho de produção (main) não é criado nesta versão: bloqueado até
+// liberação do dono. Se já existir e for igual ao esperado, é só reconhecido.
 // Pode rodar de novo: lê os gatilhos que existem e só cria o que falta.
 // Worker com gatilho que não bate com o sites.json não recebe escrita nenhuma.
 // O token vem de CLOUDFLARE_API_TOKEN e nunca é gravado nem impresso (a saída é mascarada).
@@ -27,19 +30,47 @@ export const NUNCA_TOCAR = ["veredascafe", "cafeluziania"];
 
 const NOME_TOKEN_BUILD = "Workers Builds - Achilles Media";
 
+// Comandos que podem ir para a Cloudflare. Lista fechada: o que estiver no
+// sites.json e não estiver aqui é recusado antes de qualquer chamada. Comando
+// novo entra aqui, por PR.
+export const COMANDOS_ACEITOS = {
+  comando_build: [
+    "",
+    "npx opennextjs-cloudflare build",
+    "npx wrangler pages functions build functions --outdir _fn --build-output-directory dist",
+    "npm run build && npx wrangler pages functions build functions --outdir _fn --build-output-directory dist",
+  ],
+  comando_producao: ["npx wrangler deploy"],
+  comando_previa: ["npx wrangler versions upload"],
+};
+
+// Pasta raiz: "/" (a raiz do repositório) ou um caminho relativo simples,
+// sem "..", sem barra no começo ou no fim e sem barra invertida.
+export function pastaRaizValida(pasta) {
+  if (pasta === "/") return true;
+  if (typeof pasta !== "string" || !/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(pasta)) return false;
+  return !pasta.split("/").some((parte) => parte === ".." || parte === ".");
+}
+
+// Novas tentativas em 429 e 5xx: esperas em segundos entre uma e outra.
+const ESPERAS = [1, 2, 4];
+const ESPERA_MAXIMA = 60;
+
 const AJUDA = `Uso: node scripts/ligar-builds.mjs [opções]
 
 Sem --aplicar, é simulação: mostra o que faria e não altera nada.
 
   --site a,b        só estes repositórios (pode repetir)
   --lote N          só os sites do lote N (campo lote do sites.json)
-  --gatilho TIPO    previa | producao | todos (na simulação o padrão é todos;
-                    com --aplicar é obrigatório)
-  --aplicar         cria de verdade o que falta (exige --site ou --lote)
+  --gatilho previa  opcional; previa é o único tipo criado nesta versão.
+                    producao e todos são recusados: o gatilho da main está
+                    bloqueado até liberação do dono
+  --aplicar         cria de verdade a prévia que falta (exige --site ou --lote)
   --pular-conferencia
                     com --aplicar, segue mesmo sem conseguir conferir o formato
                     dos identificadores do GitHub num gatilho que já existe
-  --sites-json ARQ  outro arquivo de sites (padrão: sites.json na raiz)
+  --sites-json ARQ  arquivo de sites (padrão: sites.json na raiz, que fica só
+                    no disco, fora do git; o modelo é sites.exemplo.json)
   --ajuda           mostra esta ajuda
 
 Variáveis de ambiente:
@@ -95,9 +126,12 @@ function lerArgumentos(argv) {
       op.lote = n;
     } else if (a === "--gatilho") {
       op.gatilho = valor(i++, a);
-      if (!["previa", "producao", "todos"].includes(op.gatilho)) {
-        throw new ErroDeUso("--gatilho aceita previa, producao ou todos");
+      if (["producao", "todos"].includes(op.gatilho)) {
+        throw new ErroDeUso(
+          `--gatilho ${op.gatilho} está bloqueado nesta versão: o gatilho de produção (main) só entra com liberação do dono. O script cria só o de prévia`,
+        );
       }
+      if (op.gatilho !== "previa") throw new ErroDeUso("--gatilho aceita só previa");
     } else if (a === "--sites-json") op.sitesJson = valor(i++, a);
     else throw new ErroDeUso(`opção desconhecida: ${a}`);
   }
@@ -123,6 +157,7 @@ export function validarConfig(cfg) {
   }
   const repos = new Set();
   const workers = new Set();
+  const ids = new Set();
   for (const s of cfg.sites) {
     const quem = s?.repo ?? "(sem repo)";
     for (const c of CAMPOS_TEXTO) {
@@ -135,6 +170,14 @@ export function validarConfig(cfg) {
     if (typeof s?.repo_id === "string" && s.repo_id !== "" && !/^\d+$/.test(s.repo_id)) {
       erros.push(`${quem}: repo_id precisa ser o id numérico do repositório no GitHub`);
     }
+    for (const [c, aceitos] of Object.entries(COMANDOS_ACEITOS)) {
+      if (typeof s?.[c] === "string" && !aceitos.includes(s[c])) {
+        erros.push(`${quem}: ${c} não está na lista de comandos aceitos (COMANDOS_ACEITOS, no script)`);
+      }
+    }
+    if (typeof s?.pasta_raiz === "string" && s.pasta_raiz !== "" && !pastaRaizValida(s.pasta_raiz)) {
+      erros.push(`${quem}: pasta_raiz precisa ser "/" ou um caminho relativo sem ".."`);
+    }
     if (!TIPOS.includes(s?.tipo)) erros.push(`${quem}: tipo precisa ser ${TIPOS.join(", ")}`);
     if (!Number.isInteger(s?.lote) || s.lote < 1) {
       erros.push(`${quem}: lote precisa ser um número inteiro a partir de 1`);
@@ -144,6 +187,8 @@ export function validarConfig(cfg) {
     }
     if (repos.has(s?.repo)) erros.push(`${quem}: repositório repetido`);
     if (workers.has(s?.worker)) erros.push(`${quem}: Worker ${s?.worker} repetido`);
+    if (ids.has(s?.repo_id)) erros.push(`${quem}: repo_id ${s?.repo_id} repetido`);
+    ids.add(s?.repo_id);
     repos.add(s?.repo);
     workers.add(s?.worker);
   }
@@ -166,7 +211,8 @@ function selecionar(cfg, op) {
   return sel;
 }
 
-// Os dois gatilhos que cada Worker deve ter.
+// Os dois gatilhos que um Worker pode ter. Só o de prévia é criado pelo
+// script; o de produção serve para reconhecer um que já exista na conta.
 export function gatilhosDesejados(site, branchProducao) {
   return [
     {
@@ -207,7 +253,7 @@ const mesmaLista = (a, b) => {
 };
 
 // Compara um gatilho que já existe na conta com um dos desejados: comandos,
-// pasta, branches e o repositório a que está ligado. Lista vazia = igual.
+// pasta, branches, caminhos e o repositório a que está ligado. Lista vazia = igual.
 function diferencas(existente, corpo, ligacao) {
   const difs = [];
   for (const c of ["build_command", "deploy_command", "root_directory"]) {
@@ -215,7 +261,7 @@ function diferencas(existente, corpo, ligacao) {
       difs.push(`${c}: na conta "${existente[c] ?? ""}", no sites.json "${corpo[c]}"`);
     }
   }
-  for (const c of ["branch_includes", "branch_excludes"]) {
+  for (const c of ["branch_includes", "branch_excludes", "path_includes", "path_excludes"]) {
     if (!mesmaLista(existente[c], corpo[c])) {
       difs.push(`${c}: na conta ${JSON.stringify(existente[c] ?? [])}, no sites.json ${JSON.stringify(corpo[c])}`);
     }
@@ -253,8 +299,8 @@ function classificarExistentes(existentes, desejados, ligacao) {
   return { iguais, estranhos };
 }
 
-function criarCliente({ fetch, token, contaId }) {
-  async function chamar(metodo, caminho, corpo) {
+function criarCliente({ fetch, token, contaId, esperar, avisar }) {
+  async function pedir(metodo, caminho, corpo) {
     const resp = await fetch(`${API}/accounts/${contaId}${caminho}`, {
       method: metodo,
       headers: {
@@ -267,13 +313,31 @@ function criarCliente({ fetch, token, contaId }) {
     try {
       json = await resp.json();
     } catch {
-      // resposta sem JSON: tratado abaixo como erro
+      // resposta sem JSON: tratado por quem chamou como erro
     }
-    if (!resp.ok || !json || json.success !== true) {
+    return { resp, json };
+  }
+  // 429: o pedido não foi atendido, então repetir é seguro em qualquer método.
+  // 5xx: só repete o que pode ser repetido sem duplicar (GET e PUT). Um POST
+  // que deu 5xx pode ter criado o gatilho; ali o script para, e a próxima
+  // rodada lê a conta de novo e só cria o que faltar.
+  const podeRepetir = (metodo, status) => status === 429 || (status >= 500 && status <= 599 && metodo !== "POST");
+  async function chamar(metodo, caminho, corpo) {
+    for (let tentativa = 0; ; tentativa++) {
+      const { resp, json } = await pedir(metodo, caminho, corpo);
+      if (resp.ok && json && json.success === true) return json;
+      if (tentativa < ESPERAS.length && podeRepetir(metodo, resp.status)) {
+        const pedido = Number(resp.headers?.get?.("retry-after"));
+        const segundos = Number.isFinite(pedido) && pedido > 0 ? Math.min(pedido, ESPERA_MAXIMA) : ESPERAS[tentativa];
+        avisar(
+          `  (API ${metodo} ${caminho}: HTTP ${resp.status}; nova tentativa ${tentativa + 1} de ${ESPERAS.length} em ${segundos} s)`,
+        );
+        await esperar(segundos * 1000);
+        continue;
+      }
       const msgs = (json?.errors ?? []).map((e) => `${e.code ?? ""} ${e.message ?? ""}`.trim());
       throw new Error(`API ${metodo} ${caminho}: HTTP ${resp.status}${msgs.length ? ` (${msgs.join("; ")})` : ""}`);
     }
-    return json;
   }
   async function listarPaginado(caminho) {
     const itens = [];
@@ -351,6 +415,7 @@ export async function executar({
   fetch = globalThis.fetch,
   saida = console.log,
   lerArquivo = (c) => readFileSync(c, "utf8"),
+  esperar = (ms) => new Promise((ok) => setTimeout(ok, ms)),
 } = {}) {
   // Nenhuma linha sai sem passar pela máscara: nem o token nem o segredo de
   // build aparecem, mesmo que venham dentro de uma mensagem de erro.
@@ -371,6 +436,11 @@ export async function executar({
         "CLOUDFLARE_API_TOKEN tem caractere inesperado (espaço ou quebra de linha?). O valor não é mostrado",
       );
     }
+    if (env.CLOUDFLARE_BUILD_TOKEN_SECRET && !/^[A-Za-z0-9_-]+$/.test(env.CLOUDFLARE_BUILD_TOKEN_SECRET)) {
+      throw new ErroDeUso(
+        "CLOUDFLARE_BUILD_TOKEN_SECRET tem caractere inesperado (espaço ou quebra de linha?). O valor não é mostrado",
+      );
+    }
     if (env.CLOUDFLARE_ACCOUNT_ID && !/^[0-9a-f]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID)) {
       throw new ErroDeUso(
         "CLOUDFLARE_ACCOUNT_ID precisa ter 32 caracteres de 0 a 9 e de a a f. O valor não é mostrado; confira se não trocou com o token",
@@ -381,7 +451,9 @@ export async function executar({
     try {
       texto = lerArquivo(caminho);
     } catch (e) {
-      throw new ErroDeUso(`não consegui ler ${caminho} (${e.code ?? e.message})`);
+      throw new ErroDeUso(
+        `não consegui ler ${caminho} (${e.code ?? e.message}). O sites.json fica fora do git; aponte o arquivo com --sites-json (modelo: sites.exemplo.json)`,
+      );
     }
     try {
       cfg = JSON.parse(texto);
@@ -397,9 +469,6 @@ export async function executar({
       if (op.sites.length === 0 && op.lote === null) {
         throw new ErroDeUso("--aplicar exige --site ou --lote (nunca todos de uma vez)");
       }
-      if (op.gatilho === null) {
-        throw new ErroDeUso("--aplicar exige --gatilho previa, producao ou todos");
-      }
       if (!env.CLOUDFLARE_API_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) {
         throw new ErroDeUso("--aplicar exige CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID no ambiente");
       }
@@ -411,17 +480,20 @@ export async function executar({
     return 1;
   }
 
-  const tiposPedidos = op.gatilho === null || op.gatilho === "todos" ? ["producao", "previa"] : [op.gatilho];
+  // Só a prévia é criada. O gatilho de produção fica fora desta versão.
+  const tiposPedidos = ["previa"];
   const temConta = Boolean(env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID);
   const pendencias = [];
   const contagem = { existe: 0, criar: 0, criado: 0, diferente: 0, bloqueado: 0, semWorker: 0 };
 
   saida(
     op.aplicar
-      ? "MODO: APLICAR. Cria na conta os gatilhos que faltam."
+      ? "MODO: APLICAR. Cria na conta os gatilhos de prévia que faltam."
       : "MODO: SIMULAÇÃO. Nada é alterado; só mostra o que faria.",
   );
-  saida(`Sites: ${selecionados.length} de ${cfg.sites.length}. Gatilhos: ${tiposPedidos.join(" e ")}.`);
+  saida(
+    `Sites: ${selecionados.length} de ${cfg.sites.length}. Gatilho: só o de prévia. O de produção (main) não é criado nesta versão.`,
+  );
 
   const imprimirGatilho = (g, estado) => {
     saida(`  - ${g.rotulo}: ${estado}`);
@@ -458,6 +530,8 @@ export async function executar({
       fetch,
       token: env.CLOUDFLARE_API_TOKEN,
       contaId: env.CLOUDFLARE_ACCOUNT_ID,
+      esperar,
+      avisar: saida,
     });
 
     const scripts = (await api.chamar("GET", "/workers/scripts")).result ?? [];
@@ -521,7 +595,11 @@ export async function executar({
       }
       const faltam = [];
       for (const g of gatilhosDesejados(site, cfg.branch_producao)) {
-        if (!tiposPedidos.includes(g.tipo)) continue;
+        if (!tiposPedidos.includes(g.tipo)) {
+          // Produção: nunca criada aqui. Se já existe e é a esperada, só aviso.
+          if (iguais.has(g.tipo)) imprimirGatilho(g, "já existe, igual. Não é criado nem alterado por este script");
+          continue;
+        }
         if (iguais.has(g.tipo)) {
           imprimirGatilho(g, "já existe, igual. Nada a fazer");
           contagem.existe++;
@@ -596,7 +674,7 @@ export async function executar({
 
   saida("");
   saida(
-    `Resumo: ${selecionados.length} Workers; ${contagem.existe} gatilhos já existiam, ` +
+    `Resumo: ${selecionados.length} Workers; ${contagem.existe} gatilhos de prévia já existiam, ` +
       (op.aplicar ? `${contagem.criado} criados` : `${contagem.criar} seriam criados`) +
       `, ${contagem.diferente} diferentes (${contagem.bloqueado} não criados por isso)` +
       `, ${contagem.semWorker} Workers ausentes na conta.`,

@@ -1,0 +1,48 @@
+{
+  "descricao": "MODELO com sites fictícios. A lista real (sites.json) fica só no disco, fora do git; veja scripts/ligar-builds.md. worker_confirmado=false: o nome do Worker não pôde ser conferido pelo wrangler.jsonc do repositório; assume o nome do repositório.",
+  "provedor": {
+    "tipo": "github",
+    "conta_id": "100000001",
+    "conta_nome": "organizacao-exemplo"
+  },
+  "branch_producao": "main",
+  "referencia_formato": "worker-de-referencia",
+  "sites": [
+    {
+      "repo": "padaria-exemplo",
+      "repo_id": "900000001",
+      "worker": "padaria-exemplo",
+      "worker_confirmado": true,
+      "tipo": "A",
+      "lote": 1,
+      "pasta_raiz": "/",
+      "comando_build": "",
+      "comando_producao": "npx wrangler deploy",
+      "comando_previa": "npx wrangler versions upload"
+    },
+    {
+      "repo": "clinica-exemplo",
+      "repo_id": "900000002",
+      "worker": "clinica-exemplo-site",
+      "worker_confirmado": true,
+      "tipo": "C",
+      "lote": 1,
+      "pasta_raiz": "/",
+      "comando_build": "npx opennextjs-cloudflare build",
+      "comando_producao": "npx wrangler deploy",
+      "comando_previa": "npx wrangler versions upload"
+    },
+    {
+      "repo": "oficina-exemplo",
+      "repo_id": "900000003",
+      "worker": "oficina-exemplo",
+      "worker_confirmado": false,
+      "tipo": "B",
+      "lote": 2,
+      "pasta_raiz": "/",
+      "comando_build": "",
+      "comando_producao": "npx wrangler deploy",
+      "comando_previa": "npx wrangler versions upload"
+    }
+  ]
+}

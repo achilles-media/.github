@@ -1,0 +1,4 @@
+# Lista real dos Workers: fica só no disco, fora do git. Modelo: sites.exemplo.json.
+/sites.json
+/simulacao.txt
+node_modules/
