@@ -46,5 +46,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      # npm ci instala só o que está no package-lock.json e confere o hash
+      # (integrity) de cada pacote. --ignore-scripts: nenhum script de instalação roda.
+      - name: Instalar o Biome (versão e hash travados no package-lock.json)
+        run: npm ci --ignore-scripts
       - name: Biome
-        run: npx --yes @biomejs/biome@2.6.11 ci scripts/comparar-sites.mjs scripts/comparar-sites.test.mjs
+        run: npx --no-install biome ci
