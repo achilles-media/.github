@@ -7,12 +7,14 @@ on:
     paths:
       - "scripts/ligar-builds*.mjs"
       - "sites.json"
+      - "biome.json"
       - ".github/workflows/testes-ligar-builds.yml"
   push:
     branches: [main]
     paths:
       - "scripts/ligar-builds*.mjs"
       - "sites.json"
+      - "biome.json"
       - ".github/workflows/testes-ligar-builds.yml"
 
 permissions:
@@ -34,15 +36,23 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Lint (Biome)
-        run: npx --yes @biomejs/biome@2.6.11 lint --error-on-warnings scripts sites.json
+      - name: Lint e formatação (Biome)
+        run: npx --yes @biomejs/biome@2.6.11 ci --error-on-warnings .
       - name: Testes com a API simulada
         run: node --test scripts/ligar-builds.test.mjs
-      - name: Simulação sem token (lista os 52 Workers, sem chamar a API)
-        run: node scripts/ligar-builds.mjs | tee simulacao.txt
-      - name: Confere a simulação
+      - name: Simulação sem token (lista todos os Workers, sem chamar a API)
+        shell: bash # com pipefail: se o script falhar, o passo falha mesmo com o tee
         run: |
-          test "$(grep -c -- ' -> Worker ' simulacao.txt)" = 52
-          test "$(grep -c -- '- produção (branch main):' simulacao.txt)" = 52
-          test "$(grep -c -- '- prévia (outras branches):' simulacao.txt)" = 52
-          grep -q 'Nenhuma chamada à API' simulacao.txt
+          set -euo pipefail
+          node scripts/ligar-builds.mjs | tee simulacao.txt
+      - name: Confere a simulação
+        shell: bash
+        run: |
+          set -euo pipefail
+          # O número esperado sai do próprio sites.json: site novo não quebra este passo.
+          n="$(node -p 'JSON.parse(require("node:fs").readFileSync("sites.json", "utf8")).sites.length')"
+          test "$n" -gt 0
+          test "$(grep -c -- ' -> Worker ' simulacao.txt)" = "$n"
+          test "$(grep -c -- '- produção (branch main):' simulacao.txt)" = "$n"
+          test "$(grep -c -- '- prévia (outras branches):' simulacao.txt)" = "$n"
+          grep -q "Resumo: $n Workers, $((2 * n)) gatilhos no plano. Nenhuma chamada à API." simulacao.txt

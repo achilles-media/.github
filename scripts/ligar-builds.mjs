@@ -4,7 +4,8 @@
 //
 // Padrão: SIMULAÇÃO. Só lê e mostra o que faria. Escrita só com --aplicar.
 // Pode rodar de novo: lê os gatilhos que existem e só cria o que falta.
-// O token vem de CLOUDFLARE_API_TOKEN e nunca é gravado nem impresso.
+// Worker com gatilho que não bate com o sites.json não recebe escrita nenhuma.
+// O token vem de CLOUDFLARE_API_TOKEN e nunca é gravado nem impresso (a saída é mascarada).
 //
 // Endpoints (especificação OpenAPI oficial da Cloudflare, client/v4):
 //   GET  /accounts/{id}/workers/scripts                       nome -> tag do Worker
@@ -31,7 +32,7 @@ const AJUDA = `Uso: node scripts/ligar-builds.mjs [opções]
 Sem --aplicar, é simulação: mostra o que faria e não altera nada.
 
   --site a,b        só estes repositórios (pode repetir)
-  --lote N          só os sites do lote N (seção 6 do plano)
+  --lote N          só os sites do lote N (campo lote do sites.json)
   --gatilho TIPO    previa | producao | todos (na simulação o padrão é todos;
                     com --aplicar é obrigatório)
   --aplicar         cria de verdade o que falta (exige --site ou --lote)
@@ -45,7 +46,7 @@ Variáveis de ambiente:
   CLOUDFLARE_API_TOKEN     token com Workers Builds (edição) e Workers Scripts
                            (leitura). Sem ele, a simulação mostra só o plano,
                            sem consultar a conta.
-  CLOUDFLARE_ACCOUNT_ID    id da conta
+  CLOUDFLARE_ACCOUNT_ID    id da conta (32 caracteres hexadecimais)
   CLOUDFLARE_BUILD_TOKEN_NAME    escolhe o token de build, se houver mais de um
   CLOUDFLARE_BUILD_TOKEN_ID e CLOUDFLARE_BUILD_TOKEN_SECRET
                            só se a conta não tiver nenhum token de build: id e
@@ -71,8 +72,13 @@ function lerArgumentos(argv) {
     }
     return argv[i + 1];
   };
+  const vistas = new Set();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (["--lote", "--gatilho", "--sites-json"].includes(a)) {
+      if (vistas.has(a)) throw new ErroDeUso(`${a} só pode aparecer uma vez`);
+      vistas.add(a);
+    }
     if (a === "--aplicar") op.aplicar = true;
     else if (a === "--pular-conferencia") op.pularConferencia = true;
     else if (a === "--ajuda" || a === "-h" || a === "--help") op.ajuda = true;
@@ -98,15 +104,9 @@ function lerArgumentos(argv) {
   return op;
 }
 
-const CAMPOS_TEXTO = [
-  "repo",
-  "repo_id",
-  "worker",
-  "pasta_raiz",
-  "comando_build",
-  "comando_producao",
-  "comando_previa",
-];
+const CAMPOS_TEXTO = ["repo", "repo_id", "worker", "pasta_raiz", "comando_build", "comando_producao", "comando_previa"];
+
+const TIPOS = ["A", "B", "C", "D"];
 
 export function validarConfig(cfg) {
   const erros = [];
@@ -132,7 +132,13 @@ export function validarConfig(cfg) {
       if (s?.[c] === "") erros.push(`${quem}: campo ${c} vazio`);
     }
     if (typeof s?.worker_confirmado !== "boolean") erros.push(`${quem}: worker_confirmado ausente`);
-    if (!Number.isInteger(s?.lote)) erros.push(`${quem}: lote ausente`);
+    if (typeof s?.repo_id === "string" && s.repo_id !== "" && !/^\d+$/.test(s.repo_id)) {
+      erros.push(`${quem}: repo_id precisa ser o id numérico do repositório no GitHub`);
+    }
+    if (!TIPOS.includes(s?.tipo)) erros.push(`${quem}: tipo precisa ser ${TIPOS.join(", ")}`);
+    if (!Number.isInteger(s?.lote) || s.lote < 1) {
+      erros.push(`${quem}: lote precisa ser um número inteiro a partir de 1`);
+    }
     if (NUNCA_TOCAR.includes(s?.repo) || NUNCA_TOCAR.includes(s?.worker)) {
       erros.push(`${quem}: este Worker nunca é tocado pelo script; tire do sites.json`);
     }
@@ -194,21 +200,57 @@ export function gatilhosDesejados(site, branchProducao) {
   ];
 }
 
-// Diz de que tipo é um gatilho que já existe na conta.
-function tipoDoExistente(g, branchProducao) {
-  if ((g.branch_includes ?? []).includes(branchProducao)) return "producao";
-  if ((g.branch_excludes ?? []).includes(branchProducao)) return "previa";
-  return null;
-}
+const mesmaLista = (a, b) => {
+  const x = [...(a ?? [])].sort();
+  const y = [...(b ?? [])].sort();
+  return x.length === y.length && x.every((v, k) => v === y[k]);
+};
 
-function diferencas(existente, corpo) {
+// Compara um gatilho que já existe na conta com um dos desejados: comandos,
+// pasta, branches e o repositório a que está ligado. Lista vazia = igual.
+function diferencas(existente, corpo, ligacao) {
   const difs = [];
   for (const c of ["build_command", "deploy_command", "root_directory"]) {
     if ((existente[c] ?? "") !== corpo[c]) {
       difs.push(`${c}: na conta "${existente[c] ?? ""}", no sites.json "${corpo[c]}"`);
     }
   }
+  for (const c of ["branch_includes", "branch_excludes"]) {
+    if (!mesmaLista(existente[c], corpo[c])) {
+      difs.push(`${c}: na conta ${JSON.stringify(existente[c] ?? [])}, no sites.json ${JSON.stringify(corpo[c])}`);
+    }
+  }
+  const conexao = existente.repo_connection;
+  if (!conexao) {
+    difs.push("repo_connection: a conta não informou a que repositório o gatilho está ligado");
+    return difs;
+  }
+  for (const c of ["repo_id", "provider_account_id"]) {
+    if (String(conexao[c] ?? "") !== ligacao[c]) {
+      difs.push(`${c}: na conta "${conexao[c] ?? ""}", no sites.json "${ligacao[c]}"`);
+    }
+  }
   return difs;
+}
+
+// Separa os gatilhos de um Worker em: iguais a um dos dois desejados (por tipo)
+// e estranhos (não batem com nenhum, ou repetem um que já bateu).
+function classificarExistentes(existentes, desejados, ligacao) {
+  const iguais = new Map();
+  const estranhos = [];
+  for (const e of existentes) {
+    const comparados = desejados.map((g) => ({ g, difs: diferencas(e, g.corpo, ligacao) }));
+    const igual = comparados.find((c) => c.difs.length === 0);
+    if (igual && !iguais.has(igual.g.tipo)) {
+      iguais.set(igual.g.tipo, e);
+    } else if (igual) {
+      estranhos.push({ e, parecido: igual.g, difs: ["repetido: já existe outro gatilho igual a este"] });
+    } else {
+      const perto = comparados.reduce((a, b) => (b.difs.length < a.difs.length ? b : a));
+      estranhos.push({ e, parecido: perto.g, difs: perto.difs });
+    }
+  }
+  return { iguais, estranhos };
 }
 
 function criarCliente({ fetch, token, contaId }) {
@@ -229,9 +271,7 @@ function criarCliente({ fetch, token, contaId }) {
     }
     if (!resp.ok || !json || json.success !== true) {
       const msgs = (json?.errors ?? []).map((e) => `${e.code ?? ""} ${e.message ?? ""}`.trim());
-      throw new Error(
-        `API ${metodo} ${caminho}: HTTP ${resp.status}${msgs.length ? ` (${msgs.join("; ")})` : ""}`,
-      );
+      throw new Error(`API ${metodo} ${caminho}: HTTP ${resp.status}${msgs.length ? ` (${msgs.join("; ")})` : ""}`);
     }
     return json;
   }
@@ -264,15 +304,18 @@ function escolherTokenDeBuild(tokens, env) {
 }
 
 // Confere, num gatilho que já existe (o Worker de referência, só leitura), se
-// os identificadores do GitHub têm o mesmo formato dos que estão no sites.json.
+// os identificadores do GitHub têm o mesmo formato dos de cada site selecionado.
 // A especificação não diz se repo_id é o número ou o nome; a conta diz.
-async function conferirFormato({ api, cfg, tags }) {
+export async function conferirFormato({ api, cfg, tags, selecionados }) {
   const ref = cfg.referencia_formato;
   if (!ref) return { ok: null, motivo: "sites.json não tem referencia_formato" };
   const tag = tags.get(ref);
   if (!tag) return { ok: null, motivo: `Worker de referência ${ref} não existe na conta` };
   const json = await api.chamar("GET", `/builds/workers/${tag}/triggers`);
-  const conexao = (json.result ?? []).map((g) => g.repo_connection).find(Boolean);
+  const conexao = (json.result ?? [])
+    .filter((g) => !g.deleted_on)
+    .map((g) => g.repo_connection)
+    .find(Boolean);
   if (!conexao) return { ok: null, motivo: `Worker de referência ${ref} não tem gatilho` };
   const problemas = [];
   if (conexao.provider_type !== cfg.provedor.tipo) {
@@ -284,12 +327,22 @@ async function conferirFormato({ api, cfg, tags }) {
     );
   }
   const numerico = (v) => /^\d+$/.test(String(v));
-  if (numerico(conexao.repo_id) !== numerico(cfg.sites[0].repo_id)) {
-    problemas.push(
-      `repo_id: na conta tem o formato "${conexao.repo_id}", no sites.json "${cfg.sites[0].repo_id}"`,
-    );
+  const fora = selecionados.filter((s) => numerico(s.repo_id) !== numerico(conexao.repo_id));
+  if (fora.length > 0) {
+    const quais = fora.map((s) => `${s.repo} "${s.repo_id}"`).join(", ");
+    problemas.push(`repo_id: na conta tem o formato "${conexao.repo_id}"; no sites.json, ${quais}`);
   }
   return problemas.length ? { ok: false, problemas } : { ok: true, ref };
+}
+
+function mascarar(texto, env) {
+  let limpo = texto;
+  for (const segredo of [env.CLOUDFLARE_API_TOKEN, env.CLOUDFLARE_BUILD_TOKEN_SECRET]) {
+    if (typeof segredo !== "string" || segredo === "") continue;
+    const pedacos = [segredo, ...segredo.split(/\s+/).filter((p) => p.length >= 8)];
+    for (const p of pedacos) limpo = limpo.split(p).join("***");
+  }
+  return limpo;
 }
 
 export async function executar({
@@ -299,6 +352,11 @@ export async function executar({
   saida = console.log,
   lerArquivo = (c) => readFileSync(c, "utf8"),
 } = {}) {
+  // Nenhuma linha sai sem passar pela máscara: nem o token nem o segredo de
+  // build aparecem, mesmo que venham dentro de uma mensagem de erro.
+  const saidaCrua = saida;
+  saida = (linha) => saidaCrua(mascarar(String(linha), env));
+
   let op;
   let cfg;
   let selecionados;
@@ -308,9 +366,28 @@ export async function executar({
       saida(AJUDA);
       return 0;
     }
-    const caminho =
-      op.sitesJson ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "sites.json");
-    cfg = JSON.parse(lerArquivo(caminho));
+    if (env.CLOUDFLARE_API_TOKEN && !/^[A-Za-z0-9_-]+$/.test(env.CLOUDFLARE_API_TOKEN)) {
+      throw new ErroDeUso(
+        "CLOUDFLARE_API_TOKEN tem caractere inesperado (espaço ou quebra de linha?). O valor não é mostrado",
+      );
+    }
+    if (env.CLOUDFLARE_ACCOUNT_ID && !/^[0-9a-f]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID)) {
+      throw new ErroDeUso(
+        "CLOUDFLARE_ACCOUNT_ID precisa ter 32 caracteres de 0 a 9 e de a a f. O valor não é mostrado; confira se não trocou com o token",
+      );
+    }
+    const caminho = op.sitesJson ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "sites.json");
+    let texto;
+    try {
+      texto = lerArquivo(caminho);
+    } catch (e) {
+      throw new ErroDeUso(`não consegui ler ${caminho} (${e.code ?? e.message})`);
+    }
+    try {
+      cfg = JSON.parse(texto);
+    } catch (e) {
+      throw new ErroDeUso(`${caminho} não é um JSON válido: ${e.message}`);
+    }
     const erros = validarConfig(cfg);
     if (erros.length > 0) {
       throw new ErroDeUso(`sites.json inválido:\n  - ${erros.join("\n  - ")}`);
@@ -328,7 +405,7 @@ export async function executar({
       }
     }
   } catch (e) {
-    if (!(e instanceof ErroDeUso) && !(e instanceof SyntaxError) && e.code !== "ENOENT") throw e;
+    if (!(e instanceof ErroDeUso)) throw e;
     saida(`ERRO: ${e.message}`);
     saida("Nada foi alterado. Veja --ajuda.");
     return 1;
@@ -337,7 +414,7 @@ export async function executar({
   const tiposPedidos = op.gatilho === null || op.gatilho === "todos" ? ["producao", "previa"] : [op.gatilho];
   const temConta = Boolean(env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID);
   const pendencias = [];
-  const contagem = { existe: 0, criar: 0, criado: 0, diferente: 0, semWorker: 0 };
+  const contagem = { existe: 0, criar: 0, criado: 0, diferente: 0, bloqueado: 0, semWorker: 0 };
 
   saida(
     op.aplicar
@@ -348,7 +425,9 @@ export async function executar({
 
   const imprimirGatilho = (g, estado) => {
     saida(`  - ${g.rotulo}: ${estado}`);
-    saida(`      branches: inclui ${JSON.stringify(g.corpo.branch_includes)}, exclui ${JSON.stringify(g.corpo.branch_excludes)}`);
+    saida(
+      `      branches: inclui ${JSON.stringify(g.corpo.branch_includes)}, exclui ${JSON.stringify(g.corpo.branch_excludes)}`,
+    );
     saida(`      build: ${g.corpo.build_command === "" ? "(nenhum)" : g.corpo.build_command}`);
     saida(`      publicação: ${g.corpo.deploy_command}`);
     saida(`      pasta raiz: ${g.corpo.root_directory}`);
@@ -396,7 +475,7 @@ export async function executar({
         : "Token de build: a conta não tem nenhum.",
     );
 
-    const formato = await conferirFormato({ api, cfg, tags });
+    const formato = await conferirFormato({ api, cfg, tags, selecionados });
     if (formato.ok === true) {
       saida(`Formato dos identificadores do GitHub: confere com o gatilho de ${formato.ref} (só leitura).`);
     } else if (formato.ok === false) {
@@ -422,24 +501,36 @@ export async function executar({
         contagem.semWorker++;
         continue;
       }
-      const existentes = (await api.chamar("GET", `/builds/workers/${tag}/triggers`)).result ?? [];
+      // Gatilho apagado (deleted_on) não conta como existente.
+      const existentes = ((await api.chamar("GET", `/builds/workers/${tag}/triggers`)).result ?? []).filter(
+        (e) => !e.deleted_on,
+      );
+      const { iguais, estranhos } = classificarExistentes(existentes, gatilhosDesejados(site, cfg.branch_producao), {
+        repo_id: site.repo_id,
+        provider_account_id: cfg.provedor.conta_id,
+      });
+      for (const { e, parecido, difs } of estranhos) {
+        const nome = e.trigger_name ?? e.trigger_uuid ?? "sem nome";
+        saida(`  - gatilho "${nome}": já existe, mas DIFERENTE do sites.json. Não mexo`);
+        saida(
+          `      branches na conta: inclui ${JSON.stringify(e.branch_includes ?? [])}, exclui ${JSON.stringify(e.branch_excludes ?? [])}`,
+        );
+        for (const d of difs) saida(`      diferença do de ${parecido.tipo}: ${d}`);
+        pendencias.push(`${site.repo}: gatilho "${nome}" não bate com o sites.json; nada foi escrito neste Worker`);
+        contagem.diferente++;
+      }
       const faltam = [];
       for (const g of gatilhosDesejados(site, cfg.branch_producao)) {
         if (!tiposPedidos.includes(g.tipo)) continue;
-        const ja = existentes.find((e) => tipoDoExistente(e, cfg.branch_producao) === g.tipo);
-        if (!ja) {
-          faltam.push(g);
-          continue;
-        }
-        const difs = diferencas(ja, g.corpo);
-        if (difs.length === 0) {
+        if (iguais.has(g.tipo)) {
           imprimirGatilho(g, "já existe, igual. Nada a fazer");
           contagem.existe++;
+        } else if (estranhos.length > 0) {
+          // Com gatilho que não reconheço no Worker, criar outro pode duplicar a publicação.
+          imprimirGatilho(g, "FALTA, mas não crio enquanto este Worker tiver gatilho diferente");
+          contagem.bloqueado++;
         } else {
-          imprimirGatilho(g, "já existe, mas DIFERENTE do sites.json. Não mexo");
-          for (const d of difs) saida(`      diferença: ${d}`);
-          pendencias.push(`${site.repo}: gatilho de ${g.tipo} existe com configuração diferente`);
-          contagem.diferente++;
+          faltam.push(g);
         }
       }
       if (faltam.length === 0) continue;
@@ -491,7 +582,15 @@ export async function executar({
     }
   } catch (e) {
     saida(`ERRO: ${e.message}`);
-    saida("Parei aqui. O que já foi criado continua criado; rode de novo para completar.");
+    saida(
+      op.aplicar
+        ? "Parei aqui. O que já foi criado continua criado; rode de novo para completar."
+        : "Parei aqui. Simulação: nenhuma escrita foi feita.",
+    );
+    if (pendencias.length > 0) {
+      saida("Pendências achadas antes do erro:");
+      for (const p of pendencias) saida(`  - ${p}`);
+    }
     return 1;
   }
 
@@ -499,7 +598,8 @@ export async function executar({
   saida(
     `Resumo: ${selecionados.length} Workers; ${contagem.existe} gatilhos já existiam, ` +
       (op.aplicar ? `${contagem.criado} criados` : `${contagem.criar} seriam criados`) +
-      `, ${contagem.diferente} diferentes, ${contagem.semWorker} Workers ausentes na conta.`,
+      `, ${contagem.diferente} diferentes (${contagem.bloqueado} não criados por isso)` +
+      `, ${contagem.semWorker} Workers ausentes na conta.`,
   );
   if (!op.aplicar) saida("Simulação: nenhuma escrita foi feita.");
   if (pendencias.length > 0) {
