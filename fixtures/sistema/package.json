@@ -1,0 +1,19 @@
+{
+  "name": "exemplo-sistema",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "lint": "biome lint --error-on-warnings .",
+    "format:check": "biome format .",
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "wrangler": "4.173.1"
+  }
+}

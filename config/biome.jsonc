@@ -1,0 +1,40 @@
+// Padrão da Achilles Media para CSS, JS e JSON dos sites estáticos.
+// O HTML fica com o html-validate (lint) e o Prettier (formatação).
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "files": {
+    "includes": [
+      "**/*.css",
+      "**/*.js",
+      "**/*.mjs",
+      "**/*.json",
+      "**/*.jsonc",
+      "**/*.webmanifest",
+      // Código de terceiros e arquivos gerados não são conferidos.
+      "!**/node_modules",
+      "!**/*.min.css",
+      "!**/*.min.js",
+      "!**/vendor",
+      "!**/package-lock.json"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 120
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "semicolons": "asNeeded",
+      "trailingCommas": "none"
+    }
+  }
+}

@@ -1,0 +1,109 @@
+# CI padrão da Achilles Media: site Next em Workers (tipo C).
+#
+# Confere: segredos em todo o histórico, fluxos do GitHub, auditoria de
+# dependências, ESLint, tipos, build, configuração de publicação e lista de
+# arquivos publicados. O repositório precisa dos scripts "lint" e "typecheck"
+# no package.json.
+#
+# Não usa nenhum segredo e não publica nada. Como chamar: veja o README.
+name: CI de site Next
+
+on:
+  workflow_call:
+    inputs:
+      pasta-publicada:
+        description: Pasta de arquivos estáticos gerada pelo build (a mesma de assets.directory no wrangler.jsonc)
+        type: string
+        default: .open-next/assets
+      comando-build:
+        description: Comando de build (o mesmo do Workers Builds)
+        type: string
+        default: npx --no-install opennextjs-cloudflare build
+      diretorio:
+        description: Pasta do site dentro do repositório (quase sempre a raiz)
+        type: string
+        default: .
+      versao-node:
+        description: Versão do Node
+        type: string
+        default: "22"
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Site Next
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Baixar o repositório do site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: site
+          # Histórico completo: a busca de segredos olha todos os commits.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.versao-node }}
+          package-manager-cache: false
+      - name: Preparar as ferramentas do CI
+        id: preparar
+        uses: $/.github/actions/preparar
+        with:
+          ferramentas: gitleaks actionlint zizmor
+      - name: Busca de segredos em todo o histórico (gitleaks)
+        env:
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/checar-comum.sh" segredos site
+      - name: Lint dos fluxos do GitHub (actionlint e zizmor)
+        if: ${{ !cancelled() }}
+        env:
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/checar-comum.sh" fluxos site
+      - name: Instalar as dependências do site
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        run: |
+          npm ci --no-audit --no-fund
+      - name: Auditoria de dependências (npm audit)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        run: |
+          npm audit --audit-level=high
+      - name: Lint (ESLint)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        run: |
+          npm run lint
+      - name: Checagem de tipos
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        run: |
+          npm run typecheck
+      - name: Build
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        env:
+          COMANDO_BUILD: ${{ inputs.comando-build }}
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          bash -euo pipefail -c "${COMANDO_BUILD}"
+      - name: Configuração de publicação (wrangler deploy --dry-run)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        env:
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/checar-comum.sh" publicacao .
+      - name: Lista de arquivos publicados
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        env:
+          PASTA_PUBLICADA: ${{ inputs.pasta-publicada }}
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          node "${CENTRAL}/scripts/lista-publicados.mjs" --site . --pasta "${PASTA_PUBLICADA}"

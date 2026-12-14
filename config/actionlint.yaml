@@ -1,0 +1,3 @@
+# Os sites só usam os runners do GitHub; qualquer outro rótulo em runs-on é erro.
+self-hosted-runner:
+  labels: []

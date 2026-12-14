@@ -1,0 +1,25 @@
+{
+  "name": "exemplo-next",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "next build",
+    "lint": "eslint --max-warnings 0 .",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@opennextjs/cloudflare": "1.21.0",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.5.1",
+    "typescript": "5.9.3",
+    "wrangler": "4.173.1"
+  }
+}

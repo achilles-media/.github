@@ -1,0 +1,11 @@
+# Configuração do actionlint só para este repositório. A padrão dos sites é
+# config/actionlint.yaml.
+self-hosted-runner:
+  labels: []
+paths:
+  .github/workflows/**/*.yml:
+    ignore:
+      # O actionlint 1.7.12 ainda não conhece a sintaxe `$/` (mesmo repositório,
+      # mesmo commit), que o GitHub aceita desde julho de 2026 e o zizmor exige.
+      - 'reusable workflow call "\$/.+" at "uses" is not following the format'
+      - 'specifying action "\$/.+" in invalid format because ref is missing'

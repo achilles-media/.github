@@ -1,0 +1,10 @@
+# Só links e arquivos internos: nada de rede, para o resultado não depender de
+# site de terceiro estar no ar.
+offline = true
+# Confere também a âncora (#secao) dentro da página de destino.
+include_fragments = "anchor-only"
+# /sobre vale se existir /sobre.html; /pasta/ vale se existir /pasta/index.html
+# (mesmo comportamento do html_handling da Cloudflare).
+fallback_extensions = ["html"]
+index_files = ["index.html"]
+no_progress = true

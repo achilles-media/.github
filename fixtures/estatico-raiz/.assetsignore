@@ -1,0 +1,7 @@
+# A pasta publicada é a raiz do repositório: tudo o que não é site fica aqui.
+.*
+node_modules/
+package.json
+package-lock.json
+wrangler.jsonc
+README.md

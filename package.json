@@ -1,0 +1,22 @@
+{
+  "name": "achilles-media-ci",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Ferramentas do CI padrão dos sites da Achilles Media",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"scripts/*.test.mjs\"",
+    "lint": "biome ci --error-on-warnings --config-path=config scripts",
+    "format": "biome format --write --config-path=config scripts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "html-validate": "11.29.0",
+    "ignore": "7.0.17",
+    "jsonc-parser": "3.3.1",
+    "prettier": "3.10.3"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

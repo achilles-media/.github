@@ -1,0 +1,6 @@
+/*
+  X-Content-Type-Options: nosniff
+  Content-Security-Policy: default-src 'self'; frame-ancestors 'none'
+  Referrer-Policy: strict-origin-when-cross-origin
+/css/*
+  Cache-Control: public, max-age=3600

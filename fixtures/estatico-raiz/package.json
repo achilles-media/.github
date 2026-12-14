@@ -1,0 +1,8 @@
+{
+  "name": "exemplo-estatico-raiz",
+  "private": true,
+  "version": "1.0.0",
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}

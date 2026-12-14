@@ -1,0 +1,10 @@
+# Padrão da Achilles Media para o zizmor.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # O fluxo central é chamado por branch (@main) de propósito: uma mudança
+        # no repositório central vale para todos os sites de uma vez.
+        "Achilles-Media/.github/*": any
+        # Todo o resto tem de estar travado por hash do commit.
+        "*": hash-pin

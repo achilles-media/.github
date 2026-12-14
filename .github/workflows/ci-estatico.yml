@@ -1,0 +1,146 @@
+# CI padrão da Achilles Media: site estático (tipos A e B).
+#
+# Tipo A: HTML na raiz do repositório. Tipo B: pasta pronta (dist), com ou sem fonte.
+# Confere: segredos em todo o histórico, fluxos do GitHub, auditoria de
+# dependências, lint de HTML, formatação de HTML, lint e formatação de CSS, JS
+# e JSON, pasta publicada em dia com a fonte (opcional), configuração de
+# publicação, lista de arquivos publicados, links internos e cabeçalhos de
+# segurança.
+#
+# Não usa nenhum segredo e não publica nada. Como chamar: veja o README.
+name: CI de site estático
+
+on:
+  workflow_call:
+    inputs:
+      pasta-publicada:
+        description: Pasta que vai ao ar (a mesma de assets.directory no wrangler.jsonc), por exemplo "." ou "dist"
+        type: string
+        required: true
+      pasta-fonte:
+        description: Pasta do código escrito à mão, onde valem lint e formatação. Vazio quer dizer a própria pasta publicada
+        type: string
+        default: ""
+      comando-build:
+        description: Comando que gera a pasta publicada a partir da fonte, só onde o build for repetível. Se informado, o CI roda o comando e reprova se o resultado for diferente do que está no git
+        type: string
+        default: ""
+      diretorio:
+        description: Pasta do site dentro do repositório (quase sempre a raiz)
+        type: string
+        default: .
+      versao-node:
+        description: Versão do Node
+        type: string
+        default: "22"
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Site estático
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Baixar o repositório do site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: site
+          # Histórico completo: a busca de segredos olha todos os commits.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.versao-node }}
+          package-manager-cache: false
+      - name: Preparar as ferramentas do CI
+        id: preparar
+        uses: $/.github/actions/preparar
+        with:
+          ferramentas: gitleaks actionlint zizmor lychee
+      - name: Busca de segredos em todo o histórico (gitleaks)
+        env:
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/checar-comum.sh" segredos site
+      - name: Lint dos fluxos do GitHub (actionlint e zizmor)
+        if: ${{ !cancelled() }}
+        env:
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/checar-comum.sh" fluxos site
+      - name: Instalar as dependências do site
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        run: |
+          npm ci --no-audit --no-fund
+      - name: Auditoria de dependências (npm audit)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        run: |
+          npm audit --audit-level=high
+      - name: Lint de HTML (html-validate)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        env:
+          PASTA_FONTE: ${{ inputs.pasta-fonte || inputs.pasta-publicada }}
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/checar-estatico.sh" html "${PASTA_FONTE}"
+      - name: Formatação de HTML (Prettier)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        env:
+          PASTA_FONTE: ${{ inputs.pasta-fonte || inputs.pasta-publicada }}
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/checar-estatico.sh" formato "${PASTA_FONTE}"
+      - name: Lint e formatação de CSS, JS e JSON (Biome)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        env:
+          PASTA_FONTE: ${{ inputs.pasta-fonte || inputs.pasta-publicada }}
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/checar-estatico.sh" biome "${PASTA_FONTE}"
+      - name: Pasta publicada em dia com a fonte
+        if: ${{ !cancelled() && inputs.comando-build != '' }}
+        working-directory: site/${{ inputs.diretorio }}
+        env:
+          PASTA_PUBLICADA: ${{ inputs.pasta-publicada }}
+          COMANDO_BUILD: ${{ inputs.comando-build }}
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/checar-comum.sh" em-dia . "${PASTA_PUBLICADA}" "${COMANDO_BUILD}"
+      - name: Configuração de publicação (wrangler deploy --dry-run)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        env:
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/checar-comum.sh" publicacao .
+      - name: Lista de arquivos publicados
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        env:
+          PASTA_PUBLICADA: ${{ inputs.pasta-publicada }}
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          node "${CENTRAL}/scripts/lista-publicados.mjs" --site . --pasta "${PASTA_PUBLICADA}"
+      - name: Links e arquivos internos (lychee, sem rede)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        env:
+          PASTA_PUBLICADA: ${{ inputs.pasta-publicada }}
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/checar-estatico.sh" links "${PASTA_PUBLICADA}"
+      - name: Cabeçalhos de segurança (_headers)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.diretorio }}
+        env:
+          PASTA_PUBLICADA: ${{ inputs.pasta-publicada }}
+          CENTRAL: ${{ steps.preparar.outputs.central }}
+        run: |
+          node "${CENTRAL}/scripts/cabecalhos-seguranca.mjs" "${PASTA_PUBLICADA}"

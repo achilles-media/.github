@@ -1,0 +1,12 @@
+// Exemplo do autoteste do CI: nunca é publicado.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "exemplo-sistema",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  }
+}
