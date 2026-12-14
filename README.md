@@ -2,13 +2,13 @@
 
 Fluxos reutilizáveis do GitHub Actions, um por tipo de site. Cada site leva um
 arquivo pequeno que chama o fluxo daqui; uma mudança neste repositório vale para
-todos. Os fluxos não usam segredo e não publicam nada.
+todos. Os workflows não usam segredo e não publicam nada.
 
 | Tipo de site | Fluxo | Modelo para copiar |
 | --- | --- | --- |
-| A (HTML na raiz) e B (pasta `dist` pronta) | `ci-estatico.yml` | [`modelos/ci-estatico.yml`](modelos/ci-estatico.yml) |
-| C (Next em Workers) | `ci-next.yml` | [`modelos/ci-next.yml`](modelos/ci-next.yml) |
-| D (sistema com Worker e banco) | `ci-sistema.yml` | [`modelos/ci-sistema.yml`](modelos/ci-sistema.yml) |
+| A (HTML na raiz) e B (pasta `dist` pronta) | `ci-static.yml` | [`templates/ci-static.yml`](templates/ci-static.yml) |
+| C (Next em Workers) | `ci-next.yml` | [`templates/ci-next.yml`](templates/ci-next.yml) |
+| D (sistema com Worker e banco) | `ci-system.yml` | [`templates/ci-system.yml`](templates/ci-system.yml) |
 
 ## Como um site chama o fluxo
 
@@ -31,25 +31,25 @@ concurrency:
 
 jobs:
   ci:
-    uses: Achilles-Media/.github/.github/workflows/ci-estatico.yml@main
+    uses: Achilles-Media/.github/.github/workflows/ci-static.yml@main
     with:
-      pasta-publicada: .
+      publish-directory: .
 ```
 
-Entradas do `ci-estatico.yml`:
+Entradas do `ci-static.yml`:
 
 | Entrada | Para quê | Padrão |
 | --- | --- | --- |
-| `pasta-publicada` | Pasta que vai ao ar. Tem de ser a mesma de `assets.directory` no `wrangler.jsonc`: `.` no tipo A, `dist` no tipo B | obrigatória |
-| `pasta-fonte` | Pasta do código escrito à mão, onde valem lint e formatação (por exemplo `src`) | a própria pasta publicada |
-| `comando-build` | Comando que gera a pasta publicada a partir da fonte (por exemplo `python3 src/build.py`). Só onde o build for repetível: o CI roda o comando e reprova se o resultado for diferente do que está no git | não roda |
-| `diretorio` | Pasta do site dentro do repositório | `.` |
-| `versao-node` | Versão do Node | `22` |
+| `publish-directory` | Pasta que vai ao ar. Tem de ser a mesma de `assets.directory` no `wrangler.jsonc`: `.` no tipo A, `dist` no tipo B | obrigatória |
+| `source-directory` | Pasta do código escrito à mão, onde valem lint e formatação (por exemplo `src`) | a própria pasta publicada |
+| `build-command` | Comando que gera a pasta publicada a partir da fonte (por exemplo `python3 src/build.py`). Só onde o build for repetível: o CI roda o comando e reprova se o resultado for diferente do que está no git | não roda |
+| `directory` | Pasta do site dentro do repositório | `.` |
+| `node-version` | Versão do Node | `22` |
 
-O `ci-next.yml` e o `ci-sistema.yml` não exigem entrada nenhuma. Aceitam
-`pasta-publicada` (padrão `.open-next/assets` e `dist`), `comando-build` (padrão
-`npx --no-install opennextjs-cloudflare build` e `npm run build`), `diretorio` e
-`versao-node`.
+O `ci-next.yml` e o `ci-system.yml` não exigem entrada nenhuma. Aceitam
+`publish-directory` (padrão `.open-next/assets` e `dist`), `build-command` (padrão
+`npx --no-install opennextjs-cloudflare build` e `npm run build`), `directory` e
+`node-version`.
 
 O que o site precisa ter:
 
@@ -70,7 +70,7 @@ Em todos:
 | Fluxos e ações em `.github` | actionlint e zizmor (sem rede) |
 | Dependências com falha conhecida (alta ou crítica) | `npm audit` |
 | `wrangler.jsonc` válido | `wrangler deploy --dry-run` (não publica e roda sem login) |
-| Lista de arquivos publicados | `scripts/lista-publicados.mjs` |
+| Lista de arquivos publicados | `scripts/list-assets.mjs` |
 
 A lista de publicados segue a regra do Wrangler (tudo o que está na pasta, menos
 o que o `.assetsignore` excluir) e reprova: arquivo ou pasta oculta (`.git`,
@@ -88,8 +88,8 @@ Só no site estático:
 | Formatação de HTML | Prettier |
 | Lint e formatação de CSS, JS e JSON | Biome |
 | Links, imagens e âncoras internas | lychee, sem rede |
-| `_headers` com as três proteções básicas na regra `/*` | `scripts/cabecalhos-seguranca.mjs` |
-| Pasta publicada em dia com a fonte (se `comando-build` for informado) | o próprio comando e `git status` |
+| `_headers` com as três proteções básicas na regra `/*` | `scripts/security-headers.mjs` |
+| Pasta publicada em dia com a fonte (se `build-command` for informado) | o próprio comando e `git status` |
 
 As três proteções do `_headers`: `X-Content-Type-Options: nosniff`; proteção
 contra moldura (`X-Frame-Options: DENY` ou `SAMEORIGIN`, ou
@@ -127,20 +127,20 @@ cd /caminho/do/site
 
 ```sh
 npm ci
-scripts/instalar-ferramenta.sh gitleaks actionlint zizmor lychee   # baixa em $TMPDIR/ferramentas-ci; ponha no PATH
+scripts/install-tool.sh gitleaks actionlint zizmor lychee   # baixa em $TMPDIR/ci-tools; ponha no PATH
 npm run lint
 npm test
 ```
 
-- `scripts/`: as checagens (os fluxos só chamam estes scripts) e os testes.
-  `casos-reprovados.test.mjs` planta um defeito de cada vez numa cópia dos sites
+- `scripts/`: as checagens (os workflows só chamam estes scripts) e os testes.
+  `failure-cases.test.mjs` planta um defeito de cada vez numa cópia dos sites
   de exemplo e exige que a checagem reprove.
 - `fixtures/`: um site de exemplo de cada tipo. Nunca são publicados.
-- `.github/workflows/autoteste.yml`: roda os testes e chama cada fluxo contra o
+- `.github/workflows/self-test.yml`: roda os testes e chama cada fluxo contra o
   seu site de exemplo, em todo PR e em todo push na main.
 - Versões: ações travadas por hash do commit; gitleaks, actionlint, zizmor e
-  lychee travados por versão e SHA-256 em `scripts/instalar-ferramenta.sh`;
+  lychee travados por versão e SHA-256 em `scripts/install-tool.sh`;
   Biome, html-validate e Prettier travados no `package-lock.json`.
-- Os fluxos usam a sintaxe `$/` do GitHub para achar os scripts: ela resolve
+- Os workflows usam a sintaxe `$/` do GitHub para achar os scripts: ela resolve
   sempre para este repositório, no mesmo commit do fluxo em execução, mesmo
   quando o fluxo é chamado por outro repositório.

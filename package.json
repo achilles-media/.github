@@ -2,7 +2,7 @@
   "name": "achilles-media-ci",
   "private": true,
   "version": "1.0.0",
-  "description": "Ferramentas do CI padrão dos sites da Achilles Media",
+  "description": "Shared CI tools for Achilles Media sites",
   "type": "module",
   "scripts": {
     "test": "node --test \"scripts/*.test.mjs\"",

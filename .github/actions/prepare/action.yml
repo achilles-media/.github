@@ -1,0 +1,28 @@
+# Resolve the tools from the same commit as the reusable workflow.
+name: Set up CI tools
+description: Install pinned tools and expose the workflow directory
+
+inputs:
+  tools:
+    description: Space-separated list of tools
+    required: true
+
+outputs:
+  central:
+    description: Directory containing the shared scripts
+    value: ${{ steps.install.outputs.central }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install CI tools
+      id: install
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        central="$(cd "${GITHUB_ACTION_PATH}/../../.." && pwd)"
+        npm ci --prefix "${central}" --ignore-scripts --no-audit --no-fund
+        read -r -a list <<<"${TOOLS}"
+        "${central}/scripts/install-tool.sh" "${list[@]}"
+        echo "central=${central}" >>"${GITHUB_OUTPUT}"

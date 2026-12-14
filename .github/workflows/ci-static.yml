@@ -1,0 +1,135 @@
+name: Static site CI
+
+on:
+  workflow_call:
+    inputs:
+      publish-directory:
+        description: Static assets directory matching Wrangler assets.directory
+        type: string
+        required: true
+      source-directory:
+        description: Directory to lint, defaults to publish-directory
+        type: string
+        default: ""
+      build-command:
+        description: Build command
+        type: string
+        default: ""
+      directory:
+        description: Site path relative to the repository root
+        type: string
+        default: .
+      node-version:
+        description: Node.js version
+        type: string
+        default: "22"
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Static site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: site
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - name: Set up CI tools
+        id: prepare
+        uses: $/.github/actions/prepare
+        with:
+          tools: gitleaks actionlint zizmor lychee
+      - name: Scan full history for secrets (gitleaks)
+        env:
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/check-common.sh" secrets site
+      - name: Lint workflows (actionlint and zizmor)
+        if: ${{ !cancelled() }}
+        env:
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/check-common.sh" workflows site
+      - name: Install dependencies
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        run: |
+          npm ci --no-audit --no-fund
+      - name: Audit dependencies
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        run: |
+          npm audit --audit-level=high
+      - name: Lint HTML
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        env:
+          SOURCE_DIR: ${{ inputs.source-directory || inputs.publish-directory }}
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/check-static.sh" html "${SOURCE_DIR}"
+      - name: Check HTML formatting
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        env:
+          SOURCE_DIR: ${{ inputs.source-directory || inputs.publish-directory }}
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/check-static.sh" format "${SOURCE_DIR}"
+      - name: Check CSS, JavaScript and JSON
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        env:
+          SOURCE_DIR: ${{ inputs.source-directory || inputs.publish-directory }}
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/check-static.sh" biome "${SOURCE_DIR}"
+      - name: Check generated files against source
+        if: ${{ !cancelled() && inputs.build-command != '' }}
+        working-directory: site/${{ inputs.directory }}
+        env:
+          PUBLISH_DIR: ${{ inputs.publish-directory }}
+          BUILD_COMMAND: ${{ inputs.build-command }}
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/check-common.sh" up-to-date . "${PUBLISH_DIR}" "${BUILD_COMMAND}"
+      - name: Validate Wrangler configuration (dry run)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        env:
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/check-common.sh" deployment .
+      - name: List published assets
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        env:
+          PUBLISH_DIR: ${{ inputs.publish-directory }}
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          node "${CENTRAL}/scripts/list-assets.mjs" --site . --directory "${PUBLISH_DIR}"
+      - name: Check internal links offline
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        env:
+          PUBLISH_DIR: ${{ inputs.publish-directory }}
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/check-static.sh" links "${PUBLISH_DIR}"
+      - name: Check security headers
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        env:
+          PUBLISH_DIR: ${{ inputs.publish-directory }}
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          node "${CENTRAL}/scripts/security-headers.mjs" "${PUBLISH_DIR}"

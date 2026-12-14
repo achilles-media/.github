@@ -1,0 +1,69 @@
+name: CI self-test
+
+on:
+  pull_request:
+  push:
+    branches: [pilot/ci, tiagosouzac/sites-b1-ci]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Run script tests and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install dependencies and tools
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          scripts/install-tool.sh gitleaks actionlint zizmor lychee
+      - name: Lint and format scripts
+        run: |
+          npm run lint
+          shellcheck scripts/*.sh
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+      - name: Run tests including failure cases
+        env:
+          REQUIRE_TOOLS: "1"
+        run: npm test
+
+  static-root:
+    name: Type A (root HTML)
+    uses: $/.github/workflows/ci-static.yml
+    with:
+      directory: fixtures/static-root
+      publish-directory: .
+
+  static-dist:
+    name: Type B (generated dist)
+    uses: $/.github/workflows/ci-static.yml
+    with:
+      directory: fixtures/static-dist
+      publish-directory: dist
+      source-directory: src
+      build-command: python3 tools/build.py
+
+  next:
+    name: Type C (Next.js)
+    uses: $/.github/workflows/ci-next.yml
+    with:
+      directory: fixtures/next
+
+  system:
+    name: Type D (application)
+    uses: $/.github/workflows/ci-system.yml
+    with:
+      directory: fixtures/system

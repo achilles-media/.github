@@ -1,0 +1,109 @@
+name: Application CI
+
+on:
+  workflow_call:
+    inputs:
+      publish-directory:
+        description: Static assets directory matching Wrangler assets.directory
+        type: string
+        default: dist
+      build-command:
+        description: Build command
+        type: string
+        default: npm run build
+      directory:
+        description: Site path relative to the repository root
+        type: string
+        default: .
+      node-version:
+        description: Node.js version
+        type: string
+        default: "22"
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Application
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: site
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - name: Set up CI tools
+        id: prepare
+        uses: $/.github/actions/prepare
+        with:
+          tools: gitleaks actionlint zizmor
+      - name: Scan full history for secrets (gitleaks)
+        env:
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/check-common.sh" secrets site
+      - name: Lint workflows (actionlint and zizmor)
+        if: ${{ !cancelled() }}
+        env:
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/check-common.sh" workflows site
+      - name: Install dependencies
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        run: |
+          npm ci --no-audit --no-fund
+      - name: Audit dependencies
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        run: |
+          npm audit --audit-level=high
+      - name: Lint
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        run: |
+          npm run lint
+      - name: Check formatting
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        run: |
+          npm run format:check
+      - name: Check types
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        run: |
+          npm run typecheck
+      - name: Test
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        run: |
+          npm test
+      - name: Build
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        env:
+          BUILD_COMMAND: ${{ inputs.build-command }}
+        run: |
+          bash -euo pipefail -c "${BUILD_COMMAND}"
+      - name: Validate Wrangler configuration (dry run)
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        env:
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          "${CENTRAL}/scripts/check-common.sh" deployment .
+      - name: List published assets
+        if: ${{ !cancelled() }}
+        working-directory: site/${{ inputs.directory }}
+        env:
+          PUBLISH_DIR: ${{ inputs.publish-directory }}
+          CENTRAL: ${{ steps.prepare.outputs.central }}
+        run: |
+          node "${CENTRAL}/scripts/list-assets.mjs" --site . --directory "${PUBLISH_DIR}"

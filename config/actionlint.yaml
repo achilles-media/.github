@@ -1,3 +1,3 @@
-# Os sites só usam os runners do GitHub; qualquer outro rótulo em runs-on é erro.
+# Local calls in reusable workflows resolve against the workflow commit.
 self-hosted-runner:
   labels: []
