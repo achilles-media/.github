@@ -53,10 +53,10 @@ case "${checagem}" in
   biome)
     if [[ -f biome.json || -f biome.jsonc ]]; then
       echo "Biome com a configuração do site"
-      "${bin}/biome" ci --error-on-warnings "${pasta}"
+      "${bin}/biome" ci --error-on-warnings --no-errors-on-unmatched "${pasta}"
     else
       echo "Biome com a configuração padrão"
-      "${bin}/biome" ci --error-on-warnings --config-path="${central}/config" "${pasta}"
+      "${bin}/biome" ci --error-on-warnings --no-errors-on-unmatched --config-path="${central}/config" "${pasta}"
     fi
     ;;
   links)

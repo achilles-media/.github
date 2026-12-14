@@ -134,6 +134,12 @@ test('variável não usada reprova no Biome', () => {
   reprova(rodar(estatico, ['biome', '.'], pasta), /noUnusedVariables/)
 })
 
+test('fonte sem nenhum CSS, JS ou JSON passa no Biome', () => {
+  const pasta = copiar('estatico-dist')
+  rmSync(join(pasta, 'src/css'), { recursive: true })
+  passa(rodar(estatico, ['biome', 'src'], pasta))
+})
+
 test('_headers sem uma das proteções reprova', () => {
   const pasta = copiar('estatico-raiz')
   trocar(pasta, '_headers', '  X-Frame-Options: DENY\n', '')
