@@ -1,0 +1,48 @@
+# Testes do script que liga o Workers Builds (scripts/ligar-builds.mjs).
+# Não usa segredo, não fala com a Cloudflare e não publica nada: a API é simulada.
+name: Testes do ligar-builds
+
+on:
+  pull_request:
+    paths:
+      - "scripts/ligar-builds*.mjs"
+      - "sites.json"
+      - ".github/workflows/testes-ligar-builds.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/ligar-builds*.mjs"
+      - "sites.json"
+      - ".github/workflows/testes-ligar-builds.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-ligar-builds-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    name: Lint, testes e simulação
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Lint (Biome)
+        run: npx --yes @biomejs/biome@2.6.11 lint --error-on-warnings scripts sites.json
+      - name: Testes com a API simulada
+        run: node --test scripts/ligar-builds.test.mjs
+      - name: Simulação sem token (lista os 52 Workers, sem chamar a API)
+        run: node scripts/ligar-builds.mjs | tee simulacao.txt
+      - name: Confere a simulação
+        run: |
+          test "$(grep -c -- ' -> Worker ' simulacao.txt)" = 52
+          test "$(grep -c -- '- produção (branch main):' simulacao.txt)" = 52
+          test "$(grep -c -- '- prévia (outras branches):' simulacao.txt)" = 52
+          grep -q 'Nenhuma chamada à API' simulacao.txt
